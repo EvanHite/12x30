@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GOAL_MS, HOUR_MS } from "../src/lib/config";
+import { HOUR_MS, DEFAULTS, goalMs } from "../src/lib/config";
 import { fmtClock, fmtClockShort, fmtDuration, fmtHours, fmtTimer, toLocalInput } from "../src/lib/format";
-import { challengeDayNumber, FIRST_DAY, LAST_DAY, phaseAt, summarize, totalsByDay, type WorkSession } from "../src/lib/stats";
+import { challengeDayNumber as dayNumber, lastDay, phaseAt as getPhase, summarize as stats, totalsByDay, type WorkSession } from "../src/lib/stats";
 import { addDays, zonedTimeToMs } from "../src/lib/time";
+
+const FIRST_DAY = "2027-01-01";
+const rules = { ...DEFAULTS, start: FIRST_DAY, freezes: 0 };
+const GOAL_MS = goalMs(rules);
+const LAST_DAY = lastDay(rules);
+const phaseAt = (now: number) => getPhase(now, rules);
+const challengeDayNumber = (day: string) => dayNumber(day, rules);
+const summarize = (sessions: WorkSession[], id: string, now: number) => stats(sessions, id, now, rules);
 
 const NY = "America/New_York";
 
@@ -104,4 +112,25 @@ test("formatting", () => {
   assert.equal(fmtClockShort(at(12, 12, 0)), "12p");
   assert.equal(toLocalInput(at(12, 20, 5)), `${addDays(FIRST_DAY, 11)}T20:05`);
   assert.equal(toLocalInput(at(12, 0, 5)), `${addDays(FIRST_DAY, 11)}T00:05`);
+});
+
+test("freezes protect a real streak without counting missed days or spending on the current day", () => {
+  const rules = { start: FIRST_DAY, goalMinutes: 90, days: 8, freezes: 2 };
+  const hit = (day: number) => s("a", at(day, 8), at(day, 9, 30));
+  const work = [hit(2), hit(5)];
+  const result = (day: number) => stats(work,"a",at(day,12),rules);
+  assert.equal(result(2).freezesLeft,2);
+  assert.equal(result(3).freezesLeft,2);
+  assert.deepEqual([...result(5).frozen], [addDays(FIRST_DAY, 2),addDays(FIRST_DAY, 3)]);
+  assert.equal(result(5).streak,2);
+  assert.equal(result(5).daysHit,2);
+  assert.equal(result(5).total,3*HOUR_MS);
+  assert.equal(result(6).streak,2);
+  assert.equal(result(7).streak,0);
+  work.push(hit(3));
+  assert.equal(result(5).freezesLeft,1);
+  assert.equal(result(7).streak,3);
+  assert.equal(result(7).freezesLeft,0);
+  assert.equal(result(12).daysDone,8);
+  assert.equal(result(12).streak,0);
 });

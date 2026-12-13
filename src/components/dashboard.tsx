@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GOAL_MS } from "@/lib/config";
-import { fmtTimer } from "@/lib/format";
-import { slotOf } from "@/lib/people";
-import { dayKeyOf, phaseAt, summarize, type Summary, type WorkSession } from "@/lib/stats";
+import { goalMs, type Rules } from "@/lib/config";
+import { fmtDuration, fmtTimer } from "@/lib/format";
+import { Lobby, Setup } from "./setup";
+import { Modal } from "./modal";
+import { dayKeyOf, phaseAt, lastDay, endOfDay, summarize, type Summary, type WorkSession } from "@/lib/stats";
 import type { StatePayload } from "@/lib/types";
 import type { DayKey } from "@/lib/time";
 import { playCheer, primeAudio } from "./cheer-sound";
@@ -32,7 +33,7 @@ export function Dashboard() {
   return (
     <>
       {app.state ? (
-        <Loaded state={app.state} now={app.now} write={app.write} say={say} />
+        <Workspace key={app.state.me} state={app.state} now={app.now} write={app.write} say={say} />
       ) : (
         <Skeleton failed={app.loadFailed} />
       )}
@@ -112,52 +113,115 @@ function Skeleton({ failed }: { failed: null | "offline" | "server" }) {
 
 type Write = ReturnType<typeof useAppState>["write"];
 
-function Loaded({
-  state,
-  now: clock,
-  write,
-  say,
-}: {
+interface Props {
   state: StatePayload;
   now: () => number;
   write: Write;
   say: (msg: string) => void;
+}
+
+function Workspace(props: Props) {
+  const { state, write, say } = props;
+  const now = useNow(props.now, 1000);
+  const [token, setToken] = useState(() => {
+    const value = new URLSearchParams(window.location.search).get("invite");
+    return value && value !== state.challenge?.invite ? value : null;
+  });
+  const [create, setCreate] = useState(false);
+  const [dialog, setDialog] = useState<"password" | "leave" | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const group = state.challenge;
+  const rules = useMemo(() => group?.start ? { ...group, start: group.start } : null, [group]);
+  const finished = rules && phaseAt(now, rules) === "after";
+  const me = state.users.find(p => p.id === state.me) ??
+    { id: state.me, name: state.name, color: 1, leftAt: null };
+  const dismiss = () => {
+    window.history.replaceState(window.history.state, "", "/");
+    setToken(null);
+    setCreate(false);
+  };
+  const active = group && !finished;
+  const cancelLobby = !rules && group?.creator === state.me;
+  return (
+    <>
+      <Topbar me={me} rules={rules} now={now} todayKey={dayKeyOf(now)}
+        onPassword={() => setDialog("password")} onLeave={active ? () => setDialog("leave") : undefined} />
+      {!group || (finished && create) || (token && token !== group.invite) ? (
+        <Setup key={token ?? "create"} token={token} write={write} onJoined={dismiss}
+          onLeave={active ? () => setDialog("leave") : undefined}
+          cancel={token || finished ? dismiss : undefined} />
+      ) : !rules ? (
+        <Lobby key={group.id} group={group} state={state} write={write} />
+      ) : (
+        <Loaded key={group.id} {...props} rules={rules} time={now} onNew={() => setCreate(true)} />
+      )}
+      {dialog === "password" && <PasswordDialog onClose={() => setDialog(null)} onDone={() => say("Password changed")} />}
+      {dialog === "leave" && active && (
+        <Modal title={cancelLobby ? "Cancel this challenge?" : "Leave challenge?"} onClose={() => setDialog(null)}>
+          <p className="dlg-note">{cancelLobby ? "Everyone will leave and the invite link will close."
+            : rules ? "Your timer will stop. Your results stay with the group and you can’t rejoin."
+            : "You can rejoin with the link before the challenge starts."}</p>
+          <div className="dlg-actions">
+            <button className="btn-q" onClick={() => setDialog(null)}>Stay</button>
+            <button className="btn-x armed" disabled={leaving} onClick={async () => {
+              setLeaving(true);
+              const error = await write("/api/challenges/leave", "POST", { id: group.id });
+              setLeaving(false);
+              if (!error) setDialog(null);
+            }}>{cancelLobby ? "Cancel challenge" : "Leave challenge"}</button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function Loaded({ state, now: clock, write, say, rules, time: now, onNew }: Props & {
+  rules: Rules; time: number; onNew: () => void;
 }) {
-  const now = useNow(clock, 1000);
-  const people = useMemo(() => [...state.users].sort((a, b) => slotOf(a.id) - slotOf(b.id)), [state.users]);
-  const me = people.find((p) => p.id === state.me) ?? people[0];
-  const partner = people.find((p) => p.id !== me.id) ?? null;
+  const goal = goalMs(rules);
+  const people = state.users;
+  const me = people.find((p) => p.id === state.me)!;
+  const [compare, setCompare] = useState("");
+  const partner = people.find(p => p.id === compare) ?? people.find(p => p.id !== me.id);
+  const visible = people.length > 2 && partner ? [me, partner] : people;
+  const phase = phaseAt(now, rules);
+  const finished = phase === "after";
+  const cutoff = endOfDay(lastDay(rules));
   const todayKey = dayKeyOf(now);
-  const phase = phaseAt(now);
+  const defaultDay = finished ? lastDay(rules) : todayKey;
+  const sessions = useMemo(() => finished ? state.sessions.map(s =>
+    s.end === null ? { ...s, end: Math.max(s.start, cutoff) } : s) : state.sessions,
+    [state.sessions, finished, cutoff]);
 
   const summaries = useMemo(() => {
     const m = new Map<string, Summary>();
-    for (const p of people) m.set(p.id, summarize(state.sessions, p.id, now));
+    for (const p of people) m.set(p.id, summarize(sessions, p.id, Math.min(p.leftAt ?? now, cutoff), rules));
     return m;
-  }, [people, state.sessions, now]);
+  }, [people, sessions, now, rules, cutoff]);
   const mine = summaries.get(me.id)!;
   const theirs = partner ? summaries.get(partner.id)! : null;
 
-  const [focus, setFocus] = useState<DayKey>(todayKey);
-  const [dialog, setDialog] = useState<SessionDialogMode | "password" | { kind: "note"; session: WorkSession & { end: number } } | null>(null);
+  const [focus, setFocus] = useState<DayKey>(defaultDay);
+  const [dialog, setDialog] = useState<SessionDialogMode | { kind: "note"; session: WorkSession & { end: number } } | null>(null);
   const [busy, setBusy] = useState(false);
   const calRef = useRef<HTMLElement>(null);
 
   // Follow the day rollover if the page stays open overnight.
-  const lastToday = useRef(todayKey);
+  const lastToday = useRef(defaultDay);
   useEffect(() => {
-    if (lastToday.current !== todayKey) {
+    if (lastToday.current !== defaultDay) {
       const was = lastToday.current;
-      setFocus((f) => (f === was ? todayKey : f));
-      lastToday.current = todayKey;
+      setFocus((f) => (f === was ? defaultDay : f));
+      lastToday.current = defaultDay;
     }
-  }, [todayKey]);
+  }, [defaultDay]);
 
   useEffect(() => primeAudio(), []);
 
-  // Confetti and a chime the first time you see that you crossed 12h each day. If the tab is in
+  // Confetti and a chime the first time you see that you crossed the goal each day. If the tab is in
   // the background when it happens, it waits until you come back to it.
-  const hit = mine.today >= GOAL_MS;
+  const hit = phase === "during" && mine.today >= goal;
   useEffect(() => {
     if (!hit) return;
     const key = `x30-cheer-${me.id}-${todayKey}`;
@@ -175,16 +239,16 @@ function Loaded({
     return () => document.removeEventListener("visibilitychange", cheer);
   }, [hit, me.id, todayKey]);
 
-  // A note when your partner crosses 12h while you're looking.
-  const partnerHit = (theirs?.today ?? 0) >= GOAL_MS;
-  const partnerWasHit = useRef<boolean | null>(null);
+  // A note when your partner crosses the goal while you're looking.
+  const partnerHit = (theirs?.today ?? 0) >= goal;
+  const partnerWasHit = useRef<string | null>(null);
   useEffect(() => {
-    if (partnerWasHit.current === false && partnerHit && partner) say(`${partner.name} hit 12h`);
-    partnerWasHit.current = partnerHit;
-  }, [partnerHit, partner, say]);
-  useEffect(() => {
-    partnerWasHit.current = null;
-  }, [todayKey]);
+    if (partner && !partner.leftAt && !finished) {
+      const key = `${partner.id}/${todayKey}`;
+      if (partnerWasHit.current === key && partnerHit) say(`${partner.name} hit ${fmtDuration(goal)}`);
+      partnerWasHit.current = partnerHit ? null : key;
+    }
+  }, [partnerHit, partner, todayKey, goal, finished, say]);
 
   const working = mine.active !== null;
   useTabTimer(working, mine.today, now, clock);
@@ -206,13 +270,13 @@ function Loaded({
   const openSession = useCallback(
     (s: WorkSession) => {
       if (s.id < 0) return;
-      if (s.userId === me.id) setDialog({ kind: "edit", session: s });
+      if (!finished && s.userId === me.id) setDialog({ kind: "edit", session: s });
       else {
         const owner = people.find((p) => p.id === s.userId);
         if (owner) setDialog({ kind: "view", session: s, owner });
       }
     },
-    [me.id, people],
+    [me.id, people, finished],
   );
 
   const pickDay = useCallback((d: DayKey) => {
@@ -220,34 +284,44 @@ function Loaded({
     calRef.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   }, []);
 
-  const sessionDialog = dialog && dialog !== "password" && dialog.kind !== "note" ? dialog : null;
-  const noteDialog = dialog && dialog !== "password" && dialog.kind === "note" ? dialog : null;
+  const sessionDialog = dialog && dialog.kind !== "note" ? dialog : null;
+  const noteDialog = dialog && dialog.kind === "note" ? dialog : null;
 
   return (
     <>
-      <Topbar me={me} phase={phase} todayKey={todayKey} onPassword={() => setDialog("password")} />
       <main className="shell main">
-        <ClockCard
+        {phase === "during" ? <ClockCard
           me={me}
+          goal={goal}
           people={people}
           summaries={summaries}
           sessions={state.sessions}
           todayKey={todayKey}
           busy={busy}
           onClock={clockToggle}
-        />
-        <ChallengeCard people={people} summaries={summaries} phase={phase} />
+        /> : <section className="card clock">
+          <h2>{finished ? "Challenge complete" : "Starts soon"}</h2>
+          {finished && <button className="btn-p" onClick={onNew}>Create a challenge</button>}
+        </section>}
+        <ChallengeCard people={people} summaries={summaries} phase={phase} rules={rules} />
+        {people.length > 2 && <label className="compare wide">Compare with
+          <select value={partner?.id} onChange={e => setCompare(e.target.value)}>
+            {people.filter(p => p.id !== me.id).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>}
         <WeekCalendar
-          people={people}
-          sessions={state.sessions}
-          now={now}
+          people={visible}
+          sessions={sessions}
+          summaries={summaries}
+          rules={rules}
+          now={Math.min(now, cutoff)}
           todayKey={todayKey}
           focus={focus}
           setFocus={setFocus}
           onOpen={openSession}
           sectionRef={calRef}
         />
-        <SeasonGrid people={people} sessions={state.sessions} now={now} todayKey={todayKey} focus={focus} onPick={pickDay} />
+        <SeasonGrid people={visible} summaries={summaries} rules={rules} todayKey={todayKey} focus={focus} onPick={pickDay} />
       </main>
 
       {sessionDialog && (
@@ -270,7 +344,6 @@ function Loaded({
           onSave={(note) => write(`/api/sessions/${noteDialog.session.id}`, "PATCH", { note }, undefined, true)}
         />
       )}
-      {dialog === "password" && <PasswordDialog onClose={() => setDialog(null)} onDone={() => say("Password changed")} />}
     </>
   );
 }

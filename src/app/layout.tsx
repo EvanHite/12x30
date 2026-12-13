@@ -13,7 +13,7 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: "12×30",
-  description: "12 hours a day for 30 days.",
+  description: "Set a daily work goal and track your streak with friends.",
   robots: { index: false, follow: false },
   appleWebApp: { capable: true, title: "12×30", statusBarStyle: "default" },
 };

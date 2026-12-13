@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { fmtClock, fmtDayLong, fmtDuration, fromLocalInput, toLocalInput } from "@/lib/format";
-import { slotOf } from "@/lib/people";
 import { dayKeyOf, startOfDay, type Person, type WorkSession } from "@/lib/stats";
 import type { DayKey } from "@/lib/time";
 import { Modal } from "./modal";
@@ -56,7 +55,7 @@ function ViewSession({
 }) {
   const end = session.end ?? now;
   return (
-    <Modal title={owner.name} onClose={onClose} className={`p${slotOf(owner.id)}`}>
+    <Modal title={owner.name} onClose={onClose} className={`p${owner.color}`}>
       <p className="view-when">{fmtDayLong(dayKeyOf(session.start))}</p>
       <p className="view-range">
         {fmtClock(session.start)}

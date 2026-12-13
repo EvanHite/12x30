@@ -5,8 +5,11 @@ import { SESSION_COOKIE, verifyToken } from "@/lib/server/token";
 export function proxy(req: NextRequest) {
   const signedIn = verifyToken(req.cookies.get(SESSION_COOKIE)?.value) !== null;
   const onLogin = req.nextUrl.pathname === "/login";
-  if (onLogin && signedIn) return NextResponse.redirect(new URL("/", req.url));
-  if (!onLogin && !signedIn) return NextResponse.redirect(new URL("/login", req.url));
+  if (onLogin === signedIn) {
+    const target = req.nextUrl.clone();
+    target.pathname = signedIn ? "/" : "/login";
+    return NextResponse.redirect(target);
+  }
   return NextResponse.next();
 }
 

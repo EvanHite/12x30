@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CHALLENGE } from "@/lib/config";
-import { slotOf } from "@/lib/people";
-import { challengeDayNumber, FIRST_DAY, type Person, type Phase } from "@/lib/stats";
-import { daysBetween, type DayKey } from "@/lib/time";
+import type { Rules } from "@/lib/config";
+import { challengeDayNumber, phaseAt, type Person } from "@/lib/stats";
+import { type DayKey } from "@/lib/time";
 import { ChevronIcon, LockIcon, LogoutIcon, MoonIcon, SunIcon } from "./icons";
 import { useTheme } from "./theme";
 
@@ -16,28 +15,6 @@ export function Wordmark({ as: Tag = "span" }: { as?: "span" | "h1" }) {
   );
 }
 
-/** "Day 12 of 30", "Starts tomorrow", or "30 of 30 done". */
-export function dayLabel(phase: Phase, todayKey: DayKey): string {
-  if (phase === "before") {
-    const until = daysBetween(todayKey, FIRST_DAY);
-    const h = CHALLENGE.dayStartHour;
-    return until === 1 ? `Starts at ${h % 12 || 12} ${h < 12 ? "AM" : "PM"}` : `Starts in ${until} days`;
-  }
-  if (phase === "after") return `${CHALLENGE.days} of ${CHALLENGE.days} done`;
-  return `Day ${challengeDayNumber(todayKey) ?? 0} of ${CHALLENGE.days}`;
-}
-
-function DayLine({ phase, todayKey }: { phase: Phase; todayKey: DayKey }) {
-  if (phase === "during") {
-    return (
-      <span className="dayline">
-        Day <b>{challengeDayNumber(todayKey) ?? 0}</b> of {CHALLENGE.days}
-      </span>
-    );
-  }
-  return <span className="dayline">{dayLabel(phase, todayKey)}</span>;
-}
-
 function ThemeToggle() {
   const { theme, toggle } = useTheme();
   return (
@@ -47,7 +24,7 @@ function ThemeToggle() {
   );
 }
 
-function AccountMenu({ person, sub, onPassword }: { person: Person; sub: string; onPassword: () => void }) {
+function AccountMenu({ person, sub, onPassword, onLeave }: { person: Person; sub: string; onPassword: () => void; onLeave?: () => void }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -85,7 +62,7 @@ function AccountMenu({ person, sub, onPassword }: { person: Person; sub: string;
     window.location.replace("/login");
   }
 
-  const slot = `p${slotOf(person.id)}`;
+  const slot = `p${person.color}`;
   return (
     <div className="acct" ref={wrap}>
       <button
@@ -127,6 +104,13 @@ function AccountMenu({ person, sub, onPassword }: { person: Person; sub: string;
             <LockIcon />
             Change password
           </button>
+          {onLeave && (
+            <button type="button" role="menuitem" onClick={() => {
+              button.current?.focus();
+              setOpen(false);
+              onLeave();
+            }}>Leave challenge</button>
+          )}
           <button type="button" role="menuitem" onClick={logout}>
             <LogoutIcon />
             Log out
@@ -138,23 +122,25 @@ function AccountMenu({ person, sub, onPassword }: { person: Person; sub: string;
 }
 
 export function Topbar({
-  me,
-  phase,
-  todayKey,
-  onPassword,
+  me, rules, now, todayKey, onPassword, onLeave,
 }: {
   me: Person;
-  phase: Phase;
+  rules: Rules | null;
+  now: number;
   todayKey: DayKey;
   onPassword: () => void;
+  onLeave?: () => void;
 }) {
+  const day = rules && challengeDayNumber(todayKey, rules);
+  const label = !rules ? "" : phaseAt(now, rules) === "after" ? `${rules.days} of ${rules.days} done`
+    : day ? `Day ${day} of ${rules.days}` : "Starts soon";
   return (
     <header className="shell top">
       <Wordmark as="h1" />
-      <DayLine phase={phase} todayKey={todayKey} />
+      {rules && <span className="dayline">{day ? <>Day <b>{day}</b> of {rules.days}</> : label}</span>}
       <div className="top-right">
         <ThemeToggle />
-        <AccountMenu person={me} sub={dayLabel(phase, todayKey)} onPassword={onPassword} />
+        <AccountMenu person={me} sub={label} onPassword={onPassword} onLeave={onLeave} />
       </div>
     </header>
   );

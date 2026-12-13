@@ -1,7 +1,6 @@
-import { CHALLENGE } from "./config";
+import { TIME_ZONE as TZ } from "./config";
 import { parseDayKey, zonedTimeToMs, type DayKey } from "./time";
 
-const TZ = CHALLENGE.timeZone;
 
 const clockFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 

@@ -3,19 +3,24 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SeasonGrid } from "../src/components/season-grid";
-import { GOAL_MS } from "../src/lib/config";
-import { PEOPLE } from "../src/lib/people";
-import { dayKeyOf, endOfDay, FIRST_DAY, LAST_DAY, startOfDay, type WorkSession } from "../src/lib/stats";
+import { DEFAULTS, goalMs } from "../src/lib/config";
+import { dayKeyOf, endOfDay, lastDay, summarize, startOfDay, type WorkSession } from "../src/lib/stats";
 
+const FIRST_DAY = "2027-01-01";
+const rules = { ...DEFAULTS, start: FIRST_DAY, freezes: 0 };
+const GOAL_MS = goalMs(rules);
+const LAST_DAY = lastDay(rules);
+const PEOPLE = ["Alex", "Sam"].map((name, i) => ({ id: name, name, color: i+1, leftAt: null }));
 const start = startOfDay(FIRST_DAY);
 const session: WorkSession = {
   id: 1, userId: PEOPLE[0].id, start, end: null, source: "clock", edited: false, note: null,
 };
 
-function grid(now: number, sessions: WorkSession[]) {
+function grid(now: number, sessions: WorkSession[], settings = rules) {
   const todayKey = dayKeyOf(now);
   return renderToStaticMarkup(createElement(SeasonGrid, {
-    people: [...PEOPLE], sessions, now, todayKey, focus: todayKey, onPick: () => {},
+    people: PEOPLE, rules: settings, todayKey, focus: todayKey, onPick: () => {},
+    summaries: new Map(PEOPLE.map(p => [p.id, summarize(sessions,p.id,now,settings)])),
   }));
 }
 
@@ -40,4 +45,10 @@ test("each person gets their own result after midnight, including zero hours and
 test("only challenge days get results", () => {
   assert.doesNotMatch(grid(start - 1, []), /🔥|💀/);
   assert.equal(grid(endOfDay(LAST_DAY), []).match(/💀/gu)?.length, 60);
+});
+
+test("calendar shows a protected miss separately from a hit and an unprotected miss", () => {
+  const html = grid(start + 48 * 3600000, [{ ...session, end: start + GOAL_MS }], { ...rules, days: 2, freezes: 1 });
+  assert.deepEqual(html.match(/🔥|💀|❄️/gu), ["🔥", "💀", "❄️", "💀"]);
+  assert.match(html, /Alex 0h 00m, streak frozen/);
 });

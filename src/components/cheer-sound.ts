@@ -1,4 +1,4 @@
-// A short synthesized chime for hitting 12h. No audio files.
+// A short synthesized chime for hitting the daily goal. No audio files.
 // Browsers only let a page make sound after someone has tapped or typed on it, so the audio
 // context is opened on the first tap and a chime that comes earlier waits for the next one.
 

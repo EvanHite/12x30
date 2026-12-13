@@ -1,12 +1,12 @@
 "use client";
 
 import { FlameIcon } from "./icons";
-import { GOAL_MS, TOTAL_GOAL_MS } from "@/lib/config";
-import { fmtHM } from "@/lib/format";
-import { slotOf } from "@/lib/people";
+import { goalMs, type Rules } from "@/lib/config";
+import { fmtDuration, fmtHM } from "@/lib/format";
 import type { Person, Phase, Summary } from "@/lib/stats";
 
-export function ChallengeCard({ people, summaries, phase }: { people: Person[]; summaries: Map<string, Summary>; phase: Phase }) {
+export function ChallengeCard({ people, summaries, phase, rules }: { rules: Rules; people: Person[]; summaries: Map<string, Summary>; phase: Phase }) {
+  const goal = goalMs(rules);
   const [a, b] = people;
   const sa = a ? summaries.get(a.id) : undefined;
   const sb = b ? summaries.get(b.id) : undefined;
@@ -20,7 +20,7 @@ export function ChallengeCard({ people, summaries, phase }: { people: Person[]; 
         <h2 className="h2" id="ch-title">
           Challenge
         </h2>
-        <span className="sub">{TOTAL_GOAL_MS / 3_600_000}h goal</span>
+        <span className="sub">{fmtDuration(goal * rules.days)} goal</span>
       </div>
       <div className="board">
         <span className="k">Total</span>
@@ -29,30 +29,38 @@ export function ChallengeCard({ people, summaries, phase }: { people: Person[]; 
         {people.map((p) => {
           const s = summaries.get(p.id);
           if (!s) return null;
-          const counted = s.daysDone + (phase === "during" && s.today >= GOAL_MS ? 1 : 0);
+          const counted = s.daysDone + (phase === "during" && s.today >= goal ? 1 : 0);
           return (
-            <div key={p.id} className={`brow p${slotOf(p.id)}`}>
+            <div key={p.id} className={`brow p${p.color}`}>
               <div className="bname">
-                <b>{p.name}</b>
+                <b>{p.name}{p.leftAt ? " (left)" : ""}</b>
                 <span className="btotal">{fmtHM(s.total)}</span>
                 <div className="btrack" aria-hidden="true">
-                  <i style={{ width: `${Math.min(1, s.total / TOTAL_GOAL_MS) * 100}%` }} />
+                  <i style={{ width: `${Math.min(1, s.total / (goal * rules.days)) * 100}%` }} />
                 </div>
               </div>
               <span className="bnum" aria-label={counted > 0 ? `${s.daysHit} of ${counted} days` : `${s.daysHit} days`}>
                 {s.daysHit}
                 {counted > 0 && <small>/{counted}</small>}
               </span>
-              <span className={`bnum streak${s.streak > 0 ? " lit" : ""}`} aria-label={`${s.streak} day streak`}>
-                <FlameIcon />
-                {s.streak}
-              </span>
+              <div className="streak-cell">
+                <span className={`bnum streak${s.streak > 0 ? " lit" : ""}`} aria-label={`${s.streak} day streak`}>
+                  <FlameIcon />
+                  {s.streak}
+                </span>
+                {rules.freezes > 0 && (
+                  <span className="freezes" aria-label={`${s.freezesLeft} of ${rules.freezes} freezes left`}
+                    title="A freeze protects your streak on a missed day">
+                    <span aria-hidden="true">❄️</span> {s.freezesLeft}/{rules.freezes}
+                  </span>
+                )}
+              </div>
             </div>
           );
         })}
       </div>
-      {started && a && b && (
-        <p className={`lead${leader ? ` p${slotOf(leader.id)}` : ""}`}>
+      {started && people.length === 2 && a && b && !a.leftAt && !b.leftAt && (
+        <p className={`lead${leader ? ` p${leader.color}` : ""}`}>
           {leader ? (
             <>
               <b>{leader.name}</b> leads by {fmtHM(Math.abs(diff))}

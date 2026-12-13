@@ -2,7 +2,9 @@ import "server-only";
 import { cookies } from "next/headers";
 import type { StatePayload } from "../types";
 import { currentTime } from "./clock";
-import { findUser, listSessions, listUsers, type UserRow } from "./data";
+import { readGroup } from "./challenges";
+import { getDb } from "./db";
+import { findUser, type UserRow } from "./data";
 import { SESSION_COOKIE, SESSION_MAX_AGE_S, signToken, verifyToken } from "./token";
 
 export async function currentUser(): Promise<UserRow | null> {
@@ -31,12 +33,12 @@ export async function clearSessionCookie() {
 }
 
 export async function statePayload(user: UserRow): Promise<StatePayload> {
-  const [users, sessions] = await Promise.all([listUsers(), listSessions()]);
+  const group = await readGroup(await getDb(), user.id);
   return {
     now: currentTime(),
     me: user.id,
-    users: users.map((u) => ({ id: u.id, name: u.name })),
-    sessions,
+    name: user.name,
+    ...group,
     build: process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_URL ?? "dev",
   };
 }

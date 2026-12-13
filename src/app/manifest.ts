@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "12×30",
     short_name: "12×30",
-    description: "12 hours a day for 30 days.",
+    description: "Set a daily work goal and track your streak with friends.",
     start_url: "/",
     display: "standalone",
     background_color: "#f3f4f6",

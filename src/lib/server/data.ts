@@ -1,5 +1,6 @@
 import "server-only";
-import type { WorkSession } from "../stats";
+import { dayKeyOf } from "../stats";
+import { lockAccount, uniqueConflict, validId } from "./challenges";
 import { getDb } from "./db";
 
 export interface UserRow {
@@ -9,26 +10,10 @@ export interface UserRow {
   session_version: number;
 }
 
-const SESSION_COLS = `
-  id::int as id,
-  user_id as "userId",
-  round(extract(epoch from start_at) * 1000)::float8 as start,
-  case when end_at is null then null else round(extract(epoch from end_at) * 1000)::float8 end as "end",
-  source,
-  (edited_at is not null) as edited,
-  note`;
-
-const iso = (ms: number) => new Date(ms).toISOString();
-
-export async function listUsers(): Promise<UserRow[]> {
-  const db = await getDb();
-  return db.query<UserRow>("select id, name, password_hash, session_version from users order by id");
-}
-
 export async function findUser(id: string): Promise<UserRow | null> {
   const db = await getDb();
   const rows = await db.query<UserRow>(
-    "select id, name, password_hash, session_version from users where id = $1",
+    "select id, name, password_hash, session_version from x30_accounts where id = $1",
     [id],
   );
   return rows[0] ?? null;
@@ -37,7 +22,7 @@ export async function findUser(id: string): Promise<UserRow | null> {
 export async function findUserByLogin(login: string): Promise<UserRow | null> {
   const db = await getDb();
   const rows = await db.query<UserRow>(
-    "select id, name, password_hash, session_version from users where lower(id) = lower($1) or lower(name) = lower($1) limit 1",
+    "select id, name, password_hash, session_version from x30_accounts where lower(id) = lower($1) or lower(name) = lower($1) limit 1",
     [login.trim()],
   );
   return rows[0] ?? null;
@@ -46,133 +31,81 @@ export async function findUserByLogin(login: string): Promise<UserRow | null> {
 export async function setPasswordHash(userId: string, hash: string): Promise<number> {
   const db = await getDb();
   const rows = await db.query<{ session_version: number }>(
-    "update users set password_hash = $2, session_version = session_version + 1 where id = $1 returning session_version",
+    "update x30_accounts set password_hash = $2, session_version = session_version + 1 where id = $1 returning session_version",
     [userId, hash],
   );
   return rows[0].session_version;
 }
 
-export async function listSessions(): Promise<WorkSession[]> {
+export async function createUser(name: string, hash: string) {
   const db = await getDb();
-  return db.query<WorkSession>(`select ${SESSION_COLS} from work_sessions order by start_at, id`);
+  const [user] = await db.query<Pick<UserRow, "id" | "session_version">>(
+    `insert into x30_accounts(id,name,password_hash)
+     select lower($1), $1, $2 where not exists(select from x30_accounts where lower(name)=lower($1))
+     on conflict do nothing returning id,session_version`, [name, hash]);
+  return user;
 }
 
-function isUniqueViolation(err: unknown): boolean {
-  const e = err as { code?: string; message?: string };
-  return e?.code === "23505" || /work_sessions_one_open|duplicate key/i.test(e?.message ?? "");
-}
+type Action = { kind: "in" | "out" } | { kind: "delete"; id: number } |
+  { kind: "note"; id: number; note: string | null } |
+  { kind: "edit"; id: number; start: number; end: number | null; note?: string | null };
 
-/** false when already clocked in */
-export async function clockIn(userId: string, at: number): Promise<boolean> {
+const iso = (ms: number) => new Date(ms).toISOString();
+
+// The account row lock serializes clock changes with edits, leave and reassignment.
+// Match both the signed-in member and the board the client is looking at.
+export async function writeSession(user: string, group: unknown, now: number, action: Action) {
+  if (!validId(group)) return false;
   const db = await getDb();
-  try {
-    const rows = await db.query(
-      `insert into work_sessions (user_id, start_at, source)
-       select $1, $2::timestamptz, 'clock'
-       where not exists (select 1 from work_sessions where user_id = $1 and end_at is null)
-       returning id`,
-      [userId, iso(at)],
-    );
-    return rows.length === 1;
-  } catch (err) {
-    if (isUniqueViolation(err)) return false;
-    throw err;
+  const args: unknown[] = [user, group, dayKeyOf(now)];
+  const active = `select 1 from members m join challenges c on c.id=m.challenge_id
+    where m.user_id=$1 and m.challenge_id=$2 and m.left_at is null
+      and $3::date >= c.start_day and $3::date < c.start_day+c.days`;
+  const mine = `user_id=$1 and challenge_id=$2 and exists(${active})`;
+  let sql: string;
+  switch (action.kind) {
+    case "in":
+      args.push(iso(now));
+      sql = `insert into x30_sessions(user_id,challenge_id,start_at)
+        select $1,$2,$4::timestamptz where exists(${active})`;
+      break;
+    case "out":
+      args.push(iso(now));
+      sql = `update x30_sessions set end_at=greatest($4,start_at),updated_at=now()
+        where ${mine} and end_at is null`;
+      break;
+    case "delete":
+      args.push(action.id);
+      sql = `delete from x30_sessions where ${mine} and id=$4`;
+      break;
+    case "note":
+      args.push(action.id,action.note);
+      sql = `update x30_sessions set note=$5,updated_at=now() where ${mine} and id=$4`;
+      break;
+    case "edit":
+      args.push(action.id,iso(action.start),action.end === null ? null : iso(action.end),
+        action.note !== undefined, action.note ?? null);
+      // Inputs have minute precision. Snap to a preceding clock-out in that minute.
+      sql = `with input as (
+        select coalesce(max(end_at),$5::timestamptz) as a, $6::timestamptz as b
+        from x30_sessions where user_id=$1 and id<>$4 and start_at<$5
+          and end_at>$5 and end_at<$5::timestamptz + interval '1 minute'
+      ) update x30_sessions set start_at=a,end_at=b,updated_at=now(),
+          note=case when $7::boolean then $8 else note end,
+          edited_at=case when start_at<>a or end_at is distinct from b then now() else edited_at end
+        from input where ${mine} and id=$4 and (b is not null or end_at is null)
+          and (b is null or b>a)
+          and a >= (select start_day::timestamp at time zone 'America/New_York' from challenges where id=$2)
+          and not exists(select from x30_sessions o where o.user_id=$1 and o.id<>$4
+            and o.start_at<coalesce(b,'infinity'::timestamptz)
+            and coalesce(o.end_at,'infinity'::timestamptz)>a)`;
+      break;
   }
-}
-
-/** false when not clocked in */
-export async function clockOut(userId: string, at: number): Promise<boolean> {
-  const db = await getDb();
-  const rows = await db.query(
-    `update work_sessions
-     set end_at = greatest($2::timestamptz, start_at), updated_at = now()
-     where user_id = $1 and end_at is null
-     returning id`,
-    [userId, iso(at)],
-  );
-  return rows.length === 1;
-}
-
-const OVERLAP = `
-  select 1 from work_sessions o
-  where o.user_id = $1 and o.id <> $2
-    and o.start_at < coalesce($4::timestamptz, 'infinity'::timestamptz)
-    and coalesce(o.end_at, 'infinity'::timestamptz) > $3::timestamptz`;
-
-export type WriteResult = "ok" | "overlap" | "not-found";
-
-/**
- * Typed times are whole minutes but clock times carry seconds, so a start typed as 6:30
- * can sit inside a block that ended at 6:30:45. Move such a start up to that end.
- */
-async function snapStart(userId: string, id: number, start: number): Promise<number> {
-  const db = await getDb();
-  const rows = await db.query<{ end: number | null }>(
-    `select round(extract(epoch from max(end_at)) * 1000)::float8 as "end" from work_sessions
-     where user_id = $1 and id <> $2 and start_at < $3::timestamptz
-       and end_at > $3::timestamptz and end_at < $3::timestamptz + interval '1 minute'`,
-    [userId, id, iso(start)],
-  );
-  const end = rows[0]?.end;
-  return typeof end === "number" && end > start ? end : start;
-}
-
-export async function addSession(userId: string, start: number, end: number, note: string | null = null): Promise<WriteResult> {
-  start = await snapStart(userId, -1, start);
-  if (end <= start) return "overlap";
-  const db = await getDb();
-  const rows = await db.query(
-    `insert into work_sessions (user_id, start_at, end_at, source, note)
-     select $1, $3::timestamptz, $4::timestamptz, 'manual', $5
-     where not exists (${OVERLAP})
-     returning id`,
-    [userId, -1, iso(start), iso(end), note],
-  );
-  return rows.length === 1 ? "ok" : "overlap";
-}
-
-/** end null keeps a running session running; a finished session cannot be reopened. */
-export async function updateSession(
-  userId: string,
-  id: number,
-  start: number,
-  end: number | null,
-): Promise<WriteResult | "cannot-reopen"> {
-  const db = await getDb();
-  const current = await db.query<{ open: boolean }>(
-    "select (end_at is null) as open from work_sessions where id = $1 and user_id = $2",
-    [id, userId],
-  );
-  if (current.length === 0) return "not-found";
-  if (end === null && !current[0].open) return "cannot-reopen";
-  start = await snapStart(userId, id, start);
-  if (end !== null && end <= start) return "overlap";
-  const rows = await db.query(
-    `update work_sessions
-     set start_at = $3::timestamptz, end_at = $4::timestamptz, updated_at = now(),
-         edited_at = case
-           when start_at is distinct from $3::timestamptz or end_at is distinct from $4::timestamptz then now()
-           else edited_at
-         end
-     where id = $2 and user_id = $1 and not exists (${OVERLAP})
-     returning id`,
-    [userId, id, iso(start), end === null ? null : iso(end)],
-  );
-  return rows.length === 1 ? "ok" : "overlap";
-}
-
-/** A note never marks a session as edited: only changed times do. */
-export async function setNote(userId: string, id: number, note: string | null): Promise<WriteResult> {
-  const db = await getDb();
-  const rows = await db.query(
-    "update work_sessions set note = $3, updated_at = now() where id = $1 and user_id = $2 returning id",
-    [id, userId, note],
-  );
-  return rows.length === 1 ? "ok" : "not-found";
-}
-
-export async function deleteSession(userId: string, id: number): Promise<WriteResult> {
-  const db = await getDb();
-  const rows = await db.query("delete from work_sessions where id = $1 and user_id = $2 returning id", [id, userId]);
-  return rows.length === 1 ? "ok" : "not-found";
+  try {
+    const [, changed] = await db.batch([lockAccount(user), [sql + " returning id", args]]);
+    return changed.length === 1;
+  } catch (error) {
+    if (uniqueConflict(error)) return false;
+    throw error;
+  }
 }

@@ -4,14 +4,28 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { CHALLENGE } from "../config";
+import { TIME_ZONE } from "../config";
 import { addDays, parseDayKey, zonedTimeToMs } from "../time";
 import type { Db } from "./db";
 import { hashPassword } from "./password";
-import { SCHEMA_STATEMENTS, USERS } from "./schema";
+import { schema } from "./schema";
 
 /** Test password for both local users. Never used in production. */
 export const DEV_PASSWORD = "demo-local";
+
+const start = process.env.NEXT_PUBLIC_CHALLENGE_START || "2027-01-01";
+const demoId = "486c1850-d463-4064-8cb1-ea32cc68b853";
+
+export function localDb(pg: PGlite): Db {
+  return {
+    query: async <T,>(text: string, params: unknown[] = []) => (await pg.query<T>(text, params)).rows,
+    batch: (steps) => pg.transaction(async (tx) => {
+      const results = [];
+      for (const [text, args] of steps) results.push((await tx.query<Record<string, unknown>>(text, args)).rows);
+      return results;
+    }),
+  };
+}
 
 export async function createDevDb(): Promise<Db> {
   const memory = process.env.DEV_DB === "memory";
@@ -19,24 +33,18 @@ export async function createDevDb(): Promise<Db> {
   if (!memory) mkdirSync(dir, { recursive: true });
   const pg = memory ? new PGlite() : new PGlite(dir);
   await pg.waitReady;
-  for (const stmt of SCHEMA_STATEMENTS) await pg.exec(stmt);
-
-  const existing = await pg.query<{ id: string }>("select id from users");
-  if (existing.rows.length === 0) {
+  const db = localDb(pg);
+  await db.batch(schema(start));
+  if (process.env.DEV_FIXTURES === "1" && !(await db.query("select 1 from x30_accounts limit 1")).length) {
     const hash = await hashPassword(process.env.DEV_PASSWORD ?? DEV_PASSWORD);
-    for (const u of USERS) {
-      await pg.query("insert into users (id, name, password_hash) values ($1, $2, $3)", [u.id, u.name, hash]);
-    }
+    await db.batch([
+      ["insert into x30_accounts(id,name,password_hash) values ('alex','Alex',$1),('sam','Sam',$1)", [hash]],
+      ["insert into challenges values ($1,'alex',720,30,3,$2,null)", [demoId, start]],
+      ["insert into members(challenge_id,user_id,color) values ($1,'alex',1),($1,'sam',2)", [demoId]],
+    ]);
+    await insertFixtures(pg);
   }
-
-  if (process.env.DEV_FIXTURES === "1") {
-    const count = await pg.query<{ n: number }>("select count(*)::int as n from work_sessions");
-    if (count.rows[0].n === 0) await insertFixtures(pg);
-  }
-
-  return {
-    query: async <T,>(text: string, params: unknown[] = []) => (await pg.query<T>(text, params)).rows,
-  };
+  return db;
 }
 
 type Span = [start: string, end: string | null, flags?: "manual" | "edited"];
@@ -73,16 +81,16 @@ const SECOND_SAMPLE: Record<number, Span[]> = {
 };
 
 function at(dayIndex: number, hhmm: string): number {
-  const key = addDays(CHALLENGE.start, dayIndex - 1);
+  const key = addDays(start, dayIndex - 1);
   const { year, month, day } = parseDayKey(key);
   const [h, m] = hhmm.split(":").map(Number);
-  return zonedTimeToMs(year, month, day, h, m, CHALLENGE.timeZone);
+  return zonedTimeToMs(year, month, day, h, m, TIME_ZONE);
 }
 
 async function insertFixtures(pg: PGlite) {
   for (const [userId, table] of [
-    [USERS[0].id, FIRST_SAMPLE],
-    [USERS[1].id, SECOND_SAMPLE],
+    ["alex", FIRST_SAMPLE],
+    ["sam", SECOND_SAMPLE],
   ] as const) {
     for (const [dayStr, spans] of Object.entries(table)) {
       const dayIndex = Number(dayStr);
@@ -91,14 +99,15 @@ async function insertFixtures(pg: PGlite) {
         let end: number | null = e === null ? null : at(dayIndex, e);
         if (end !== null && end <= start) end = at(dayIndex + 1, e!);
         await pg.query(
-          `insert into work_sessions (user_id, start_at, end_at, source, edited_at)
-           values ($1, $2::timestamptz, $3::timestamptz, $4, $5::timestamptz)`,
+          `insert into x30_sessions (challenge_id, user_id, start_at, end_at, source, edited_at)
+           values ($6, $1, $2::timestamptz, $3::timestamptz, $4, $5::timestamptz)`,
           [
             userId,
             new Date(start).toISOString(),
             end === null ? null : new Date(end).toISOString(),
             flag === "manual" ? "manual" : "clock",
             flag === "edited" ? new Date(end ?? start).toISOString() : null,
+            demoId,
           ],
         );
       }

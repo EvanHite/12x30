@@ -1,9 +1,5 @@
-// The two people in the challenge. Order sets their color slot (p1, p2).
-export const PEOPLE = [
-  { id: "alex", name: "Alex" },
-  { id: "sam", name: "Sam" },
-] as const;
+export const COLORS = ["Blue", "Orange", "Green", "Purple", "Pink", "Yellow"] as const;
 
-export function slotOf(userId: string): 1 | 2 {
-  return PEOPLE.findIndex((p) => p.id === userId) === 1 ? 2 : 1;
+export function validColor(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= COLORS.length;
 }

@@ -2,10 +2,9 @@
 
 import { useEffect, useMemo, useState, type CSSProperties, type Ref } from "react";
 import { AXIS, dayFraction, lanesFor, weekOf, type Block, type DayLane } from "@/lib/calendar";
-import { GOAL_MS } from "@/lib/config";
+import { goalMs, type Rules } from "@/lib/config";
 import { fmtClock, fmtClockMini, fmtDay, fmtDayLong, fmtDuration, fmtHM, weekdayShort } from "@/lib/format";
-import { slotOf } from "@/lib/people";
-import { challengeDayNumber, FIRST_DAY, LAST_DAY, type Person, type WorkSession } from "@/lib/stats";
+import { challengeDayNumber, lastDay, type Summary, type Person, type WorkSession } from "@/lib/stats";
 import { addDays, daysBetween, mondayOf, parseDayKey, type DayKey } from "@/lib/time";
 import { ChevronIcon } from "./icons";
 
@@ -25,7 +24,6 @@ function useNarrow(): boolean {
 
 const pct = (f: number) => `${(f * 100).toFixed(4)}%`;
 const minDay = (a: DayKey, b: DayKey) => (daysBetween(a, b) < 0 ? b : a);
-const maxDay = (a: DayKey, b: DayKey) => (daysBetween(a, b) > 0 ? b : a);
 type Lanes = Map<string, Map<DayKey, DayLane>>;
 
 function weekTitle(monday: DayKey): string {
@@ -35,16 +33,18 @@ function weekTitle(monday: DayKey): string {
   return a.month === b.month ? `${fmtDay(monday)} to ${b.day}` : `${fmtDay(monday)} to ${fmtDay(sunday)}`;
 }
 
-function weekSub(monday: DayKey, todayKey: DayKey): string {
+function weekSub(monday: DayKey, todayKey: DayKey, rules: Rules): string {
   const off = daysBetween(mondayOf(todayKey), monday) / 7;
   if (off === 0) return "This week";
   if (off === -1) return "Last week";
   if (off === 1) return "Next week";
-  return `Week ${daysBetween(mondayOf(FIRST_DAY), monday) / 7 + 1}`;
+  return `Week ${daysBetween(mondayOf(rules.start), monday) / 7 + 1}`;
 }
 
 export function WeekCalendar({
   people,
+  rules,
+  summaries,
   sessions,
   now,
   todayKey,
@@ -54,6 +54,8 @@ export function WeekCalendar({
   sectionRef,
 }: {
   people: Person[];
+  rules: Rules;
+  summaries: Map<string, Summary>;
   sessions: WorkSession[];
   now: number;
   todayKey: DayKey;
@@ -62,12 +64,14 @@ export function WeekCalendar({
   onOpen: (s: WorkSession) => void;
   sectionRef?: Ref<HTMLElement>;
 }) {
+  const goal = goalMs(rules);
   const narrow = useNarrow();
   const monday = mondayOf(focus);
   const days = narrow ? [focus] : weekOf(monday);
-  const lo = minDay(FIRST_DAY, todayKey);
-  const hi = maxDay(LAST_DAY, todayKey);
-  const lanes = useMemo<Lanes>(() => new Map(people.map((p) => [p.id, lanesFor(p.id, sessions, now)])), [people, sessions, now]);
+  const lo = minDay(rules.start, todayKey);
+  const hi = lastDay(rules);
+  const finished = todayKey > hi;
+  const lanes = useMemo<Lanes>(() => new Map(people.map((p) => [p.id, lanesFor(p.id, sessions, now, goal)])), [people, sessions, now, goal]);
 
   const showsToday = days.includes(todayKey);
   const nowAt = dayFraction(todayKey, now);
@@ -79,7 +83,7 @@ export function WeekCalendar({
   };
   const canPrev = narrow ? daysBetween(lo, focus) > 0 : daysBetween(mondayOf(lo), monday) > 0;
   const canNext = narrow ? daysBetween(focus, hi) > 0 : daysBetween(monday, mondayOf(hi)) > 0;
-  const dayNum = challengeDayNumber(focus);
+  const dayNum = challengeDayNumber(focus, rules);
 
   return (
     <section className="card week wide" aria-labelledby="wk-title" ref={sectionRef}>
@@ -87,9 +91,9 @@ export function WeekCalendar({
         <h2 className="h2" id="wk-title">
           {narrow ? fmtDayLong(focus) : weekTitle(monday)}
         </h2>
-        <span className="sub">{narrow ? (focus === todayKey ? "Today" : dayNum ? `Day ${dayNum}` : "") : weekSub(monday, todayKey)}</span>
+        <span className="sub">{narrow ? (focus === todayKey ? "Today" : dayNum ? `Day ${dayNum}` : "") : weekSub(monday, todayKey, rules)}</span>
         <div className="tools">
-          {narrow && focus !== todayKey && (
+          {narrow && !finished && focus !== todayKey && (
             <button type="button" className="btn-s" onClick={() => setFocus(todayKey)}>
               Today
             </button>
@@ -99,9 +103,9 @@ export function WeekCalendar({
               <button type="button" className="iconbtn" onClick={() => step(-1)} disabled={!canPrev} aria-label="Previous week">
                 <ChevronIcon dir="left" />
               </button>
-              <button type="button" className="btn-s" onClick={() => setFocus(todayKey)} aria-current={showsToday ? "true" : undefined}>
+              {!finished && <button type="button" className="btn-s" onClick={() => setFocus(todayKey)} aria-current={showsToday ? "true" : undefined}>
                 Today
-              </button>
+              </button>}
               <button type="button" className="iconbtn" onClick={() => step(1)} disabled={!canNext} aria-label="Next week">
                 <ChevronIcon dir="right" />
               </button>
@@ -117,7 +121,7 @@ export function WeekCalendar({
           </button>
           <div className="strip">
             {weekOf(monday).map((d) => {
-              const n = challengeDayNumber(d);
+              const n = challengeDayNumber(d, rules);
               const future = daysBetween(todayKey, d) > 0;
               const outOfRange = daysBetween(d, lo) > 0 || daysBetween(hi, d) > 0;
               return (
@@ -137,7 +141,8 @@ export function WeekCalendar({
                       !future &&
                       people.map((p) => {
                         const v = lanes.get(p.id)?.get(d)?.total ?? 0;
-                        return <i key={p.id} className={`p${slotOf(p.id)}${v >= GOAL_MS ? "" : " miss"}`} />;
+                        const status = summaries.get(p.id)?.frozen.has(d) ? " frozen" : v >= goal ? "" : " miss";
+                        return <i key={p.id} className={`p${p.color}${status}`} />;
                       })}
                   </span>
                 </button>
@@ -150,11 +155,11 @@ export function WeekCalendar({
         </div>
       )}
 
-      <div className="cal" style={{ "--cols": days.length } as CSSProperties}>
+      <div className={people.length === 1 ? "cal solo" : "cal"} style={{ "--cols": days.length } as CSSProperties}>
         <div className="cal-head">
           <div />
           {days.map((d) => (
-            <DayHead key={d} day={d} todayKey={todayKey} people={people} lanes={lanes} named={narrow} />
+            <DayHead rules={rules} summaries={summaries} key={d} day={d} todayKey={todayKey} people={people} lanes={lanes} named={narrow} />
           ))}
         </div>
         <div className="cal-body">
@@ -175,9 +180,9 @@ export function WeekCalendar({
             )}
           </div>
           {days.map((d) => (
-            <div key={d} className={`col${d === todayKey ? " today" : ""}${challengeDayNumber(d) === null ? " out" : ""}`}>
+            <div key={d} className={`col${d === todayKey ? " today" : ""}${challengeDayNumber(d, rules) === null ? " out" : ""}`}>
               {people.map((p) => (
-                <div key={p.id} className={`lane p${slotOf(p.id)}`}>
+                <div key={p.id} className={`lane p${p.color}`}>
                   {lanes
                     .get(p.id)
                     ?.get(d)
@@ -197,16 +202,21 @@ function DayHead({
   day,
   todayKey,
   people,
+  rules,
+  summaries,
   lanes,
   named,
 }: {
   day: DayKey;
   todayKey: DayKey;
   people: Person[];
+  rules: Rules;
+  summaries: Map<string, Summary>;
   lanes: Lanes;
   named: boolean;
 }) {
-  const n = challengeDayNumber(day);
+  const goal = goalMs(rules);
+  const n = challengeDayNumber(day, rules);
   const isToday = day === todayKey;
   const future = daysBetween(todayKey, day) > 0;
   return (
@@ -222,11 +232,12 @@ function DayHead({
         {people.map((p) => {
           const v = lanes.get(p.id)?.get(day)?.total ?? 0;
           if (future || (n === null && v === 0)) return <span key={p.id} />;
-          const state = v >= GOAL_MS ? " hit" : isToday ? " live" : n === null ? "" : " miss";
+          const frozen = summaries.get(p.id)?.frozen.has(day);
+          const state = frozen ? " frozen" : v >= goal ? " hit" : isToday ? " live" : n === null ? "" : " miss";
           return (
-            <span key={p.id} className={`dt p${slotOf(p.id)}${state}`} title={`${p.name}: ${fmtDuration(v)}`}>
+            <span key={p.id} className={`dt p${p.color}${state}`} title={`${p.name}: ${fmtDuration(v)}${frozen ? ", streak frozen" : ""}`}>
               {named && <span className="nm">{p.name}</span>}
-              {fmtHM(v)}
+              {fmtHM(v)}{frozen && <span className="sr">, streak frozen</span>}
             </span>
           );
         })}

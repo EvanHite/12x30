@@ -1,5 +1,5 @@
-import { CHALLENGE, GOAL_MS } from "./config";
-import { endOfDay, FIRST_DAY, LAST_DAY, segmentsOf, sessionEnd, startOfDay, type WorkSession } from "./stats";
+import type { Rules } from "./config";
+import { endOfDay, lastDay, segmentsOf, sessionEnd, startOfDay, type WorkSession } from "./stats";
 import { addDays, daysBetween, mondayOf, type DayKey } from "./time";
 
 export interface Block {
@@ -26,7 +26,7 @@ export interface DayLane {
 }
 
 /** One person's sessions laid out per challenge-time day. */
-export function lanesFor(userId: string, sessions: WorkSession[], now: number): Map<DayKey, DayLane> {
+export function lanesFor(userId: string, sessions: WorkSession[], now: number, goal: number): Map<DayKey, DayLane> {
   const lanes = new Map<DayKey, DayLane>();
   const segs = segmentsOf(
     sessions.filter((s) => s.userId === userId),
@@ -41,7 +41,7 @@ export function lanesFor(userId: string, sessions: WorkSession[], now: number): 
     const d0 = startOfDay(seg.day);
     const len = endOfDay(seg.day) - d0;
     const piece = seg.end - seg.start;
-    if (lane.crossing === null && lane.total + piece >= GOAL_MS) lane.crossing = seg.start + (GOAL_MS - lane.total);
+    if (lane.crossing === null && lane.total + piece >= goal) lane.crossing = seg.start + (goal - lane.total);
     lane.total += piece;
     lane.blocks.push({
       key: `${seg.session.id}-${seg.day}`,
@@ -69,7 +69,7 @@ export const weekOf = (monday: DayKey): DayKey[] => Array.from({ length: 7 }, (_
 
 /** Time axis labels every 2 hours from the day start through the next day start. */
 export const AXIS = Array.from({ length: 13 }, (_, i) => {
-  const hour = (CHALLENGE.dayStartHour + i * 2) % 24;
+  const hour = (i * 2) % 24;
   return {
     at: i / 12,
     minutes: i * 120,
@@ -78,10 +78,11 @@ export const AXIS = Array.from({ length: 13 }, (_, i) => {
   };
 });
 
-/** Monday-first days covering the whole challenge (5 weeks). */
-export function challengeGridDays(): DayKey[] {
+/** Monday-first days covering the whole challenge. */
+export function challengeGridDays(rules: Rules): DayKey[] {
+  const last = lastDay(rules);
   const days: DayKey[] = [];
-  for (let d = mondayOf(FIRST_DAY); daysBetween(d, LAST_DAY) >= 0 || days.length % 7 !== 0; d = addDays(d, 1)) days.push(d);
+  for (let d = mondayOf(rules.start); daysBetween(d, last) >= 0 || days.length % 7 !== 0; d = addDays(d, 1)) days.push(d);
   return days;
 }
 

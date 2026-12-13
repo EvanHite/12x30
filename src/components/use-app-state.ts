@@ -38,7 +38,7 @@ export function useAppState() {
   const loaded = useCallback((f: null | "offline" | "server") => setLoadFailed(f), []);
 
   const signedOut = useCallback(() => {
-    window.location.replace("/login");
+    window.location.replace("/login" + window.location.search);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -100,7 +100,7 @@ export function useAppState() {
         const res = await fetch(url, {
           method,
           headers: { "Content-Type": "application/json" },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          body: JSON.stringify({ challengeId: state?.challenge?.id, ...body as object }),
         });
         if (res.status === 401) {
           signedOut();

@@ -1,15 +1,30 @@
 # 12×30
 
-A two-person productivity tracker for a 30-day challenge. Clock in, get to work, and leave a short note when you clock out. Both people can see the week's sessions, compare streaks, and check the full month at a glance.
+Set a daily work goal, invite up to five friends, and track your streaks together. The default challenge is 12 hours a day for 30 days with three freezes per person.
 
-| | Monday | Tuesday | Wednesday | Today |
-| --- | ---: | ---: | ---: | ---: |
-| Alex | 12h 05m 🔥 | 10h 18m 💀 | 12h 00m 🔥 | 6h 10m |
-| Sam | 11h 50m 💀 | 12h 20m 🔥 | 12h 07m 🔥 | 4h 30m |
+## Play
 
-Each person earns 🔥 the moment they reach 12 hours. A shorter day gets 💀 only after midnight Eastern. A session that crosses midnight splits across the two dates. Correcting a session updates that day's result, the streak, and the total.
+1. Sign up with a username and password. If you have a friend's invite, open it first, choose a free color and join.
+2. To host, choose your daily hours, days in a row, freezes and color. Daily goals use quarter-hour increments. Challenges last 1–365 calendar days.
+3. Copy the invite link. Anyone with the link can join while there is room, so share it privately. The group can see each other's times and notes.
+4. The creator presses **Start challenge**. Today is day one and the link closes. You can start solo.
+5. Clock in, work and leave an optional note when you clock out. Click your own calendar blocks to correct time or notes.
 
-## Try it locally
+A pending or active challenge takes your one spot. To leave, use the account menu. Cancelling as the host before the start closes the lobby for everyone. Leaving after the start stops your clock and preserves your previous results for the group. You cannot rejoin a running challenge. After the last day you can create or join another challenge.
+
+## Scoring
+
+Days run midnight to midnight Eastern (America/New_York). Overnight sessions split at midnight. Only time inside the challenge counts.
+
+| Result | Effect |
+| --- | --- |
+| 🔥 Goal reached | Add one day to your streak as soon as you reach the target. |
+| ❄️ Frozen | At midnight, automatically spend one freeze to keep an existing streak. The day earns no extra hours or goal credit. |
+| 💀 Miss | A missed day with no available freeze resets the streak. No freeze is spent if your streak is already zero. |
+
+Every member has a separate allowance. Time corrections recalculate streaks and freeze usage in date order. A freeze never moves the finish date.
+
+## Local development
 
 Use Node.js 22 and npm.
 
@@ -20,41 +35,36 @@ npm ci
 npm run dev
 ```
 
-Open [the local app](http://127.0.0.1:3000), choose Alex or Sam, and enter `demo-local`. With no `DATABASE_URL`, development uses a local Postgres database in `.data/pglite`. The sample password applies only to new local accounts.
+Open [the local app](http://127.0.0.1:3000) and sign up. Without `DATABASE_URL`, development uses PGlite in `.data/pglite`.
 
-To explore a filled calendar, put these settings in `.env.local` and restart the dev server. Leave `DATABASE_URL` unset. This demo starts on day 12 and resets each time the server restarts.
+For an optional demo, put the following in `.env.local`, leave `DATABASE_URL` unset and restart the dev server. Log in as Alex or Sam with `demo-local`. The in-memory demo resets on restart.
 
 ```dotenv
-NEXT_PUBLIC_CHALLENGE_START=2027-01-01
 DEV_DB=memory
 DEV_FIXTURES=1
 DEV_NOW=2027-01-12T15:53:00-05:00
 ```
 
-## Start your own challenge
-
-1. Before creating a database, set two distinct account IDs and display names in [people.ts](src/lib/people.ts). Display names appear on the login screen. Both participants can read each other's sessions and notes.
-2. Set `NEXT_PUBLIC_CHALLENGE_START` to your first day in `YYYY-MM-DD` format. The default is January 1, 2027. Change the time zone or the start of the workday in [config.ts](src/lib/config.ts) if needed.
-3. Remove the demo settings beginning with `DEV_`. Restart locally or rebuild for production.
-
 ## Deploy
 
-Use a Next.js host with HTTPS and a dedicated Neon Postgres database. Set the start date at build time and configure two server-only environment variables on the host.
+Use a dedicated Neon Postgres database and a Next.js host with HTTPS. Configure both server-side variables.
 
 | Variable | Value |
 | --- | --- |
-| `DATABASE_URL` | The connection string for your Neon database |
-| `SESSION_SECRET` | A randomly generated secret of at least 32 characters. Rotating it signs everyone out. |
+| `DATABASE_URL` | The Neon connection string |
+| `SESSION_SECRET` | A random secret of at least 32 characters. Rotating it signs everyone out. |
 
-With the same `DATABASE_URL` in your shell environment, run the setup command before the first deployment. It creates the tables and writes generated passwords for missing accounts to a local file.
+With `DATABASE_URL` in the shell environment, run `npm run db:setup` before deploying. New installations start empty with open signup. No email provider is required. Do not commit environment files, passwords or database exports.
 
-```sh
-node --import tsx scripts/setup-db.ts --logins=LOGINS.local.txt
-```
+### Upgrade an existing two-person installation
 
-Keep that file private. Store each password in a password manager and remove the file once the passwords are saved. The repository ignores `LOGINS*`, environment files, and the local database. Production requires its own database and session secret.
+Back up the database, keep the existing session secret, and set `X30_LEGACY_START` to the original first day in `YYYY-MM-DD` format. Set `X30_LEGACY_FIRST` to the original blue account ID if it does not come first alphabetically. Existing accounts, timestamps, open timers, notes and passwords are preserved. The original 12-hour, 30-day board receives three freezes per person.
 
-## Development checks
+Run `npm run db:setup` at cutover, or supply those variables to the new deployment at runtime to perform the same transaction on its first database request. The migration renames both original tables so older builds cannot read all groups. Use a compatible build for any subsequent rollback. Remove the legacy variables on the next deploy. Repeat setup leaves existing challenges intact.
+
+For an account reset, use `npm run db:setup -- --reset-password=USERNAME --logins=LOGINS.local.txt`. Store the generated password securely and delete the local file. A reset revokes the account's sessions.
+
+## Checks
 
 ```sh
 npm test
