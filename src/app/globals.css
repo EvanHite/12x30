@@ -165,8 +165,15 @@ button:disabled { cursor: default; }
 .menu-who b { display: block; font-weight: 600; font-size: 15px; line-height: 1.25; }
 .menu-who span { font-size: 13px; color: var(--muted); }
 .menu button[role="menuitem"] { display: flex; width: 100%; align-items: center; gap: 10px; padding: 10px; border-radius: 9px; font-size: 14.5px; text-align: left; }
-.menu button[role="menuitem"]:hover, .menu button[role="menuitem"]:focus-visible { background: var(--tint-2); outline: none; }
+.menu button[role="menuitem"]:is(:hover, :focus-visible) { background: var(--menu-highlight, var(--tint-2)); }
 .menu svg { width: 18px; height: 18px; color: var(--muted); }
+.menu-leave, .go.leave {
+  color: color-mix(in srgb, var(--danger) 85%, var(--ink));
+  --menu-highlight: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+.menu-leave svg { color: inherit; }
+.go.leave { background: var(--menu-highlight); }
+.go.leave:hover { filter: none; background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
 /* ===== Layout ===== */
 .main { display: grid; gap: 12px; padding-bottom: 48px; }

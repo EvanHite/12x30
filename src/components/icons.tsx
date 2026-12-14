@@ -33,6 +33,13 @@ export const LockIcon = () => (
   </svg>
 );
 
+export const LeaveIcon = () => (
+  <svg {...base} strokeWidth={1.8}>
+    <circle cx="9" cy="7.5" r="3.5" />
+    <path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 11h5.5" />
+  </svg>
+);
+
 export const LogoutIcon = () => (
   <svg {...base} strokeWidth={1.8}>
     <path d="M14 4.5h3.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H14" />

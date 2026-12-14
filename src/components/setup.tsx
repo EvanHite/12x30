@@ -118,7 +118,7 @@ export function Setup({ token, write, cancel, onJoined, onLeave }: {
       </p> : onLeave ? (
         <>
           <p className="login-sub">You can only be in one challenge at a time.</p>
-          <button className="go" onClick={onLeave}>Leave current challenge</button>
+          <button className="go leave" aria-haspopup="dialog" onClick={onLeave}>Leave current challenge</button>
         </>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget); }}>

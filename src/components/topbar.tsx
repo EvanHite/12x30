@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Rules } from "@/lib/config";
 import { challengeDayNumber, phaseAt, type Person } from "@/lib/stats";
 import { type DayKey } from "@/lib/time";
-import { ChevronIcon, LockIcon, LogoutIcon, MoonIcon, SunIcon } from "./icons";
+import { ChevronIcon, LeaveIcon, LockIcon, LogoutIcon, MoonIcon, SunIcon } from "./icons";
 import { useTheme } from "./theme";
 
 export function Wordmark({ as: Tag = "span" }: { as?: "span" | "h1" }) {
@@ -105,11 +105,20 @@ function AccountMenu({ person, sub, onPassword, onLeave }: { person: Person; sub
             Change password
           </button>
           {onLeave && (
-            <button type="button" role="menuitem" onClick={() => {
-              button.current?.focus();
-              setOpen(false);
-              onLeave();
-            }}>Leave challenge</button>
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-leave"
+              aria-haspopup="dialog"
+              onClick={() => {
+                button.current?.focus();
+                setOpen(false);
+                onLeave();
+              }}
+            >
+              <LeaveIcon />
+              Leave challenge
+            </button>
           )}
           <button type="button" role="menuitem" onClick={logout}>
             <LogoutIcon />

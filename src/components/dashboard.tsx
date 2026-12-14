@@ -128,7 +128,8 @@ function Workspace(props: Props) {
     return value && value !== state.challenge?.invite ? value : null;
   });
   const [create, setCreate] = useState(false);
-  const [dialog, setDialog] = useState<"password" | "leave" | null>(null);
+  const [dialog, setDialog] = useState<"password" | { leaveId: string; start: string | null } | null>(null);
+  const stayButton = useRef<HTMLButtonElement>(null);
   const [leaving, setLeaving] = useState(false);
   const group = state.challenge;
   const rules = useMemo(() => group?.start ? { ...group, start: group.start } : null, [group]);
@@ -142,13 +143,19 @@ function Workspace(props: Props) {
   };
   const active = group && !finished;
   const cancelLobby = !rules && group?.creator === state.me;
+  // Invalidate the prompt if another tab switches or starts the challenge.
+  const requestLeave = active ? () => setDialog({ leaveId: group.id, start: group.start }) : undefined;
+  const confirmingLeave = dialog && dialog !== "password" && dialog.leaveId === group?.id && dialog.start === group.start;
+  const leaveWarning = cancelLobby ? "This will cancel the challenge for everyone and close the invite link."
+    : rules ? "You can’t rejoin once you leave. Your timer will stop, and your group will still see your results."
+    : "You can rejoin with the invite link before the challenge starts.";
   return (
     <>
       <Topbar me={me} rules={rules} now={now} todayKey={dayKeyOf(now)}
-        onPassword={() => setDialog("password")} onLeave={active ? () => setDialog("leave") : undefined} />
+        onPassword={() => setDialog("password")} onLeave={requestLeave} />
       {!group || (finished && create) || (token && token !== group.invite) ? (
         <Setup key={token ?? "create"} token={token} write={write} onJoined={dismiss}
-          onLeave={active ? () => setDialog("leave") : undefined}
+          onLeave={requestLeave}
           cancel={token || finished ? dismiss : undefined} />
       ) : !rules ? (
         <Lobby key={group.id} group={group} state={state} write={write} />
@@ -156,19 +163,20 @@ function Workspace(props: Props) {
         <Loaded key={group.id} {...props} rules={rules} time={now} onNew={() => setCreate(true)} />
       )}
       {dialog === "password" && <PasswordDialog onClose={() => setDialog(null)} onDone={() => say("Password changed")} />}
-      {dialog === "leave" && active && (
-        <Modal title={cancelLobby ? "Cancel this challenge?" : "Leave challenge?"} onClose={() => setDialog(null)}>
-          <p className="dlg-note">{cancelLobby ? "Everyone will leave and the invite link will close."
-            : rules ? "Your timer will stop. Your results stay with the group and you can’t rejoin."
-            : "You can rejoin with the link before the challenge starts."}</p>
+      {active && confirmingLeave && (
+        <Modal title={cancelLobby ? "Cancel this challenge?" : "Leave challenge?"}
+          description={leaveWarning} initialFocus={stayButton}
+          onClose={leaving ? undefined : () => setDialog(null)}>
           <div className="dlg-actions">
-            <button className="btn-q" onClick={() => setDialog(null)}>Stay</button>
-            <button className="btn-x armed" disabled={leaving} onClick={async () => {
+            <button type="button" ref={stayButton} className="btn-q" disabled={leaving} onClick={() => setDialog(null)}>Stay</button>
+            <button type="button" className="btn-x armed" disabled={leaving} onClick={async () => {
               setLeaving(true);
               const error = await write("/api/challenges/leave", "POST", { id: group.id });
               setLeaving(false);
               if (!error) setDialog(null);
-            }}>{cancelLobby ? "Cancel challenge" : "Leave challenge"}</button>
+            }}>
+              {leaving ? (cancelLobby ? "Canceling…" : "Leaving…") : (cancelLobby ? "Cancel challenge" : "Leave challenge")}
+            </button>
           </div>
         </Modal>
       )}
