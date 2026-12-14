@@ -98,7 +98,7 @@ export function SeasonGrid({
                       <i style={{ width: `${Math.min(1, v / goal) * 100}%` }} />
                     </span>
                     <span className="sl-v">{time}</span>
-                    {result && <span className="sl-result" aria-hidden="true">{result.emoji}</span>}
+                    <span className="sl-result" aria-hidden="true">{result?.emoji}</span>
                   </span>
                 ))}
               </span>

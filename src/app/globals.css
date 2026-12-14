@@ -349,9 +349,10 @@ button.sd:hover { background: var(--tint-2); }
 .sd-day { display: none; margin-left: auto; font-size: 11px; color: var(--faint); white-space: nowrap; }
 .sd-lanes { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
 .sl { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 14px; }
+/* Keep the same bar length across cells, even before a result or a second hour digit. */
 .sl-result {
   margin-left: 3px; font: 12px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
-  text-align: center;
+  width: 1.25em; display: grid; place-content: center;
 }
 .sl-bar { position: relative; height: 4px; border-radius: 99px; background: var(--track); overflow: hidden; }
 .sl-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c); border-radius: 99px; }
@@ -515,11 +516,12 @@ dialog.dlg .field .input.note-input { margin-top: 0; min-height: 60px; }
 @media (min-width: 760px) {
   .sd-day { display: block; }
   .sd-lanes { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .sl-v { display: block; margin-left: 8px; }
+  .sl-v { display: block; width: 4.5em; margin-left: 8px; }
 }
 
-@media (760px <= width < 900px) {
-  .sd { padding-inline: 6px; }
+@media (760px <= width < 960px) {
+  .sg-wd, .sg { padding-inline: 12px; gap: 4px; }
+  .sd { padding-inline: 4px; }
   .sl-v { margin-left: 4px; font-size: 11px; }
   .sl-result { margin-left: 3px; font-size: 12px; }
 }

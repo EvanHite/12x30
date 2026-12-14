@@ -32,6 +32,12 @@ test("a running session earns its fire at the goal, with no early misses or futu
   assert.doesNotMatch(html, /goal missed/);
 });
 
+test("each person's row reserves a result slot even when today is undecided", () => {
+  const html = grid(endOfDay(FIRST_DAY), [{ ...session, end: start + GOAL_MS }], { ...rules, days: 3 });
+  const slots = [...html.matchAll(/<span class="sl-result" aria-hidden="true">([^<]*)<\/span>/gu)];
+  assert.deepEqual(slots.map(([, result]) => result), ["🔥", "💀", "", "", "", ""]);
+});
+
 test("each person gets their own result after midnight, including zero hours and corrections", () => {
   const midnight = endOfDay(FIRST_DAY);
   const finished = { ...session, end: start + GOAL_MS };
